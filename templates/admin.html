@@ -27,6 +27,25 @@
       </label>
     </div>
     <div id="alert" class="alert d-none" role="alert"></div>
+    <section class="card mb-4 border-primary">
+      <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <div>
+            <div class="text-secondary">目前系統／模擬時間</div>
+            <div id="current-time" class="fs-4 fw-semibold">載入中…</div>
+            <div id="time-mode" class="small text-secondary"></div>
+          </div>
+          <form id="time-form" class="d-flex flex-wrap align-items-end gap-2">
+            <label>
+              <span class="form-label mb-1">設定模擬時間</span>
+              <input id="simulated-time" class="form-control" type="datetime-local" required>
+            </label>
+            <button type="submit" class="btn btn-primary">設定並檢查提醒</button>
+            <button id="reset-time" type="button" class="btn btn-outline-secondary">重設為真實時間</button>
+          </form>
+        </div>
+      </div>
+    </section>
     <div class="row g-3 mb-4">
       <div class="col-md-4">
         <section class="card dashboard-card"><div class="card-body">
@@ -47,6 +66,14 @@
         </div></section>
       </div>
     </div>
+    <section class="card mb-4">
+      <div class="card-header fw-semibold">當日候補佇列</div>
+      <div class="card-body">
+        <div id="waitlist-queues" class="row g-3">
+          <div class="text-secondary">選擇日期以查看候補名單。</div>
+        </div>
+      </div>
+    </section>
     <section id="calendar"></section>
   </main>
 
@@ -84,6 +111,43 @@
       document.getElementById("reservation-count").textContent = data.reservation_count;
       document.getElementById("total-people").textContent = data.total_people;
       document.getElementById("prep-servings").textContent = data.prep_servings;
+      const queues = document.getElementById("waitlist-queues");
+      queues.replaceChildren();
+      if (!data.waitlists.length) {
+        queues.textContent = "當日目前沒有候補名單。";
+        queues.className = "text-secondary";
+        return;
+      }
+      queues.className = "row g-3";
+      data.waitlists.forEach(queue => {
+        const column = document.createElement("div");
+        column.className = "col-md-6";
+        const card = document.createElement("div");
+        card.className = "border rounded p-3 h-100";
+        const title = document.createElement("strong");
+        title.textContent = `${queue.start_time}｜${queue.table_type} 人桌｜${queue.count} 位`;
+        card.append(title);
+        const list = document.createElement("ol");
+        list.className = "mb-0 mt-2";
+        queue.entries.forEach(entry => {
+          const item = document.createElement("li");
+          item.textContent = `${entry.id}　${entry.customer_name}（${entry.party_size} 人）`;
+          list.append(item);
+        });
+        card.append(list);
+        column.append(card);
+        queues.append(column);
+      });
+    }
+
+    async function loadTime() {
+      const response = await fetch("/api/time");
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "無法讀取系統時間。");
+      document.getElementById("current-time").textContent = data.current_time.replace("T", " ");
+      document.getElementById("time-mode").textContent = data.simulated
+        ? "目前使用模擬時間"
+        : "目前使用真實系統時間";
     }
 
     document.addEventListener("DOMContentLoaded", () => {
@@ -91,6 +155,42 @@
       dateInput.value = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
         .toISOString().slice(0, 10);
       dateInput.addEventListener("change", () => loadSummary(dateInput.value).catch(error => showError(error.message)));
+      loadTime().catch(error => showError(error.message));
+      window.setInterval(() => loadTime().catch(error => showError(error.message)), 30000);
+
+      document.getElementById("time-form").addEventListener("submit", async event => {
+        event.preventDefault();
+        try {
+          const response = await fetch("/api/time", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ datetime: document.getElementById("simulated-time").value })
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "設定模擬時間失敗。");
+          await loadTime();
+          alertBox.textContent = data.message;
+          alertBox.className = "alert alert-success";
+        } catch (error) {
+          showError(error.message);
+        }
+      });
+      document.getElementById("reset-time").addEventListener("click", async () => {
+        try {
+          const response = await fetch("/api/time", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ datetime: "real" })
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error || "重設時間失敗。");
+          await loadTime();
+          alertBox.textContent = data.message;
+          alertBox.className = "alert alert-success";
+        } catch (error) {
+          showError(error.message);
+        }
+      });
 
       const calendar = new FullCalendar.Calendar(document.getElementById("calendar"), {
         initialView: "dayGridMonth",
